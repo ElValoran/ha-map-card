@@ -109,6 +109,65 @@ export default class EntitiesRenderService {
     if (!this.focusFollowConfig.isNone && this.focusFollowConfig.hasPause) {
       this._setupFollowPauseListeners();
     }
+    if (this.focusCenter?.visibleArea) {
+      this._setupVisibleFitListeners();
+    }
+  }
+
+  _setupVisibleFitListeners() {
+    this._visibleFitTargets = [window];
+    for (let node = this.map.getContainer().parentNode; node; node = node.parentNode ?? node.host) {
+      if (node.nodeType === 1) this._visibleFitTargets.push(node);
+    }
+    if (window.visualViewport) this._visibleFitTargets.push(window.visualViewport);
+    this._scheduleVisibleFit = () => {
+      if (this._visibleFitFrame != null) return;
+      this._visibleFitFrame = window.requestAnimationFrame(() => {
+        this._visibleFitFrame = null;
+        if (this.isFollowEffectivelyPaused) return;
+        const options = this._visibleFitOptions();
+        if (!options) return;
+        const key = JSON.stringify(options);
+        if (key !== this._lastVisibleFitKey) {
+          this._lastVisibleFitKey = key;
+          this.updateInitialView({ animate: false });
+        }
+      });
+    };
+    for (const target of this._visibleFitTargets) {
+      target.addEventListener("scroll", this._scheduleVisibleFit, { passive: true });
+    }
+    window.addEventListener("resize", this._scheduleVisibleFit, { passive: true });
+    window.visualViewport?.addEventListener("resize", this._scheduleVisibleFit, { passive: true });
+  }
+
+  _visibleFitOptions() {
+    const container = this.map.getContainer();
+    const rect = container.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    let left = Math.max(rect.left, viewport?.offsetLeft ?? 0);
+    let top = Math.max(rect.top, viewport?.offsetTop ?? 0);
+    let right = Math.min(rect.right, (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth));
+    let bottom = Math.min(rect.bottom, (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight));
+    for (let node = container.parentNode; node; node = node.parentNode ?? node.host) {
+      if (node.nodeType !== 1) continue;
+      const style = window.getComputedStyle(node);
+      const bounds = node.getBoundingClientRect();
+      if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) {
+        left = Math.max(left, bounds.left + node.clientLeft);
+        right = Math.min(right, bounds.left + node.clientLeft + node.clientWidth);
+      }
+      if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
+        top = Math.max(top, bounds.top + node.clientTop);
+        bottom = Math.min(bottom, bounds.top + node.clientTop + node.clientHeight);
+      }
+    }
+    const padding = this.focusCenter?.padding ?? 0;
+    if (right - left <= 2 * padding || bottom - top <= 2 * padding) return null;
+    return {
+      paddingTopLeft: [left - rect.left + padding, top - rect.top + padding],
+      paddingBottomRight: [rect.right - right + padding, rect.bottom - bottom + padding],
+    };
   }
 
   _createEntity(configEntity) {
@@ -553,6 +612,16 @@ export default class EntitiesRenderService {
   }
 
   cleanup() {
+    if (this._scheduleVisibleFit) {
+      for (const target of this._visibleFitTargets) {
+        target.removeEventListener("scroll", this._scheduleVisibleFit);
+      }
+      window.removeEventListener("resize", this._scheduleVisibleFit);
+      window.visualViewport?.removeEventListener("resize", this._scheduleVisibleFit);
+      if (this._visibleFitFrame != null) window.cancelAnimationFrame(this._visibleFitFrame);
+      this._visibleFitFrame = null;
+      this._scheduleVisibleFit = null;
+    }
     if (this._followPauseTimer) {
       clearTimeout(this._followPauseTimer);
       this._followPauseTimer = null;
@@ -738,7 +807,7 @@ export default class EntitiesRenderService {
     return points;
   }
 
-  updateInitialView() {
+  updateInitialView(extraOptions = {}) {
     if(this.focusFollowConfig.isNone) {
       return;
     }
@@ -779,9 +848,11 @@ export default class EntitiesRenderService {
       }
     }
     const padding = this.focusCenter?.padding ?? 0;
+    const visibleOptions = this.focusCenter?.visibleArea ? this._visibleFitOptions() : null;
+    if (this.focusCenter?.visibleArea && !visibleOptions) return;
     this.runAutoFit(() => {
-      if (padding > 0) {
-        this.map.fitBounds(bounds, { padding: [padding, padding] });
+      if (visibleOptions || padding > 0 || Object.keys(extraOptions).length > 0) {
+        this.map.fitBounds(bounds, { ...(visibleOptions ?? (padding > 0 ? { padding: [padding, padding] } : {})), ...extraOptions });
       } else {
         this.map.fitBounds(bounds);
       }
@@ -805,7 +876,9 @@ export default class EntitiesRenderService {
       : (isSinglePoint && this.focusCenter?.zoom != null ? this.focusCenter.zoom : null);
     const options = {};
     if (maxZoom != null) options.maxZoom = maxZoom;
-    if (this.focusCenter?.padding > 0) options.padding = [this.focusCenter.padding, this.focusCenter.padding];
+    const visibleOptions = this.focusCenter?.visibleArea ? this._visibleFitOptions() : null;
+    if (visibleOptions) Object.assign(options, visibleOptions);
+    else if (this.focusCenter?.padding > 0) options.padding = [this.focusCenter.padding, this.focusCenter.padding];
     this.runAutoFit(() => {
       if (Object.keys(options).length > 0) {
         this.map.fitBounds(bounds, options);

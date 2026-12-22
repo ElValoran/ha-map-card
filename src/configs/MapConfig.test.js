@@ -202,6 +202,11 @@ describe("MapConfig clustering, layers, theme, and history options", () => {
     expect(() => new MapConfig({ x: 0.1, y: 0.1, focus_padding: -1 })).toThrow("focus_padding");
   });
 
+  it("only allows visible-area fitting with refocus", () => {
+    expect(new MapConfig({ x: 0.1, y: 0.1, focus_follow: "refocus", focus_visible_area: true }).focusVisibleArea).toBe(true);
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, focus_visible_area: true })).toThrow("focus_visible_area");
+  });
+
   it("normalizes theme_mode and falls back to auto on invalid values", () => {
     expect(new MapConfig({ x: 0.1, y: 0.1, theme_mode: "dark" }).themeMode).toBe("dark");
     expect(new MapConfig({ x: 0.1, y: 0.1, theme_mode: "light" }).themeMode).toBe("light");

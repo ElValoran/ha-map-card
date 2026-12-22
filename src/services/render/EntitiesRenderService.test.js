@@ -667,6 +667,88 @@ describe("EntitiesRenderService", () => {
     });
   });
 
+  describe("visible-area fitting", () => {
+    it("keeps all markers inside the visible clipped map and refits on scroll unless paused", () => {
+      const scroller = document.createElement("div");
+      scroller.style.overflowY = "scroll";
+      const container = document.createElement("div");
+      scroller.appendChild(container);
+      document.body.appendChild(scroller);
+      Object.defineProperties(container, {
+        clientWidth: { value: 500 },
+        clientHeight: { value: 1020 },
+      });
+      Object.defineProperties(scroller, {
+        clientWidth: { value: 500 },
+        clientHeight: { value: 600 },
+      });
+      let mapTop = 200;
+      container.getBoundingClientRect = () => ({ left: 0, right: 500, top: mapTop, bottom: mapTop + 1020 });
+      scroller.getBoundingClientRect = () => ({ left: 0, right: 500, top: 100, bottom: 700 });
+      const map = L.map(container, { maxZoom: 20, zoomAnimation: false }).setView([50.12, 8.63], 12);
+      const service = new EntitiesRenderService(
+        map, {}, new FocusFollowConfig("refocus", 180), [], {}, {}, {}, false, false,
+        { padding: 32, visibleArea: true }
+      );
+      let frame;
+      const raf = jest.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+        frame = callback;
+        return 1;
+      });
+      const cancel = jest.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+      service.setup();
+      service.entities = testDataToMarker([
+        [50.13, 8.64], [50.112788, 8.635487], [50.117268, 8.630962], [50.119136, 8.639201],
+      ]);
+      const assertVisible = (minY, maxY) => {
+        for (const entity of service.entities) {
+          const point = map.latLngToContainerPoint(entity.latLng);
+          expect(point.x).toBeGreaterThanOrEqual(32);
+          expect(point.x).toBeLessThanOrEqual(468);
+          expect(point.y).toBeGreaterThanOrEqual(minY + 32);
+          expect(point.y).toBeLessThanOrEqual(maxY - 32);
+        }
+      };
+
+      service.setInitialView();
+      assertVisible(0, 500);
+      expect(service._isAutoFitting).toBe(false);
+      mapTop = -150;
+      scroller.dispatchEvent(new Event("scroll"));
+      frame();
+      assertVisible(250, 850);
+      expect(service._isAutoFitting).toBe(false);
+
+      map.fire("dragstart");
+      expect(service.isFollowPaused).toBe(true);
+      const center = map.getCenter();
+      mapTop = -200;
+      scroller.dispatchEvent(new Event("scroll"));
+      frame();
+      expect(map.getCenter()).toEqual(center);
+
+      service.cleanup();
+      scroller.dispatchEvent(new Event("scroll"));
+      expect(raf).toHaveBeenCalledTimes(2);
+      map.remove();
+      scroller.remove();
+      raf.mockRestore();
+      cancel.mockRestore();
+    });
+
+    it("does not refit when the visible area cannot accommodate the configured padding", () => {
+      const container = document.createElement("div");
+      container.getBoundingClientRect = () => ({ left: 0, right: 500, top: -1000, bottom: 20 });
+      document.body.appendChild(container);
+      const map = { getContainer: () => container, fitBounds: jest.fn(), once: jest.fn() };
+      const service = new EntitiesRenderService(map, {}, new FocusFollowConfig("refocus"), [], {}, {}, {}, false, false, { padding: 32, visibleArea: true });
+      service.entities = testDataToMarker([[50.13, 8.64], [50.11, 8.63]]);
+      service.updateInitialView();
+      expect(map.fitBounds).not.toHaveBeenCalled();
+      container.remove();
+    });
+  });
+
   describe("clustering setup and toggleClustering", () => {
     afterEach(() => {
       jest.restoreAllMocks();

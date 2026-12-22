@@ -76,6 +76,8 @@ export default class MapConfig {
   /** @type {number} */
   focusPadding;
   /** @type {boolean} */
+  focusVisibleArea;
+  /** @type {boolean} */
   clusterMarkers;
   /** @type {number|null} */
   clusterRadius;
@@ -102,6 +104,10 @@ export default class MapConfig {
     this.focusPadding = inputConfig.focus_padding ?? 0;
     if (!Number.isFinite(this.focusPadding) || this.focusPadding < 0) {
       throw new Error("focus_padding must be a non-negative number");
+    }
+    this.focusVisibleArea = inputConfig.focus_visible_area ?? false;
+    if (typeof this.focusVisibleArea !== "boolean" || (this.focusVisibleArea && !this.focusFollow.isRefocus)) {
+      throw new Error("focus_visible_area requires focus_follow: refocus");
     }
     this.x = inputConfig.x;
     this.y = inputConfig.y;
