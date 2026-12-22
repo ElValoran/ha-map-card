@@ -915,6 +915,48 @@ describe("EntitiesRenderService", () => {
       container.remove();
       jest.useRealTimers();
     });
+
+    it.each([1, null])("centers the selected cluster in the visible area when zoom limit is %s", (clickZoom) => {
+      const scroller = document.createElement("div");
+      scroller.style.overflowY = "scroll";
+      const container = document.createElement("div");
+      scroller.appendChild(container);
+      document.body.appendChild(scroller);
+      Object.defineProperties(container, { clientWidth: { value: 500 }, clientHeight: { value: 1020 } });
+      Object.defineProperties(scroller, { clientWidth: { value: 500 }, clientHeight: { value: 600 } });
+      container.getBoundingClientRect = () => ({ left: 0, right: 500, top: 200, bottom: 1220 });
+      scroller.getBoundingClientRect = () => ({ left: 0, right: 500, top: 100, bottom: 700 });
+      const map = L.map(container, { maxZoom: 20, zoomAnimation: false }).setView([50.11, 8.63], 12);
+      const initialCenter = map.unproject(map.project([50.11, 8.63], 12).add([0, 260]), 12);
+      map.setView(initialCenter, 12);
+      const service = new EntitiesRenderService(
+        map, { states: {} }, new FocusFollowConfig("refocus", 180), [], {}, {}, {}, false, true,
+        { padding: 32, visibleArea: true }, [], {}, null, [], { radius: 30, clickAction: "zoom", clickZoom }
+      );
+      service.setup();
+      const group = service.markerClusterGroup;
+      const markers = [
+        L.marker([50.10999, 8.63]), L.marker([50.11001, 8.63]),
+        L.marker([50.15999, 8.63]), L.marker([50.16001, 8.63]),
+      ];
+      group.addLayers(markers);
+      const cluster = group.getVisibleParent(markers[0]);
+      expect(cluster.getChildCount()).toBe(2);
+      expect(group.getVisibleParent(markers[2])).not.toBe(cluster);
+      const selectedPosition = cluster.getLatLng();
+      cluster._icon.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+      expect(map.getZoom()).toBeGreaterThan(12);
+      if (clickZoom !== null) expect(map.getZoom()).toBe(13);
+      const point = map.latLngToContainerPoint(selectedPosition);
+      expect(point.x).toBeCloseTo(250, 0);
+      expect(point.y).toBeCloseTo(250, 0);
+      expect(service.isFollowPaused).toBe(true);
+
+      service.cleanup();
+      map.remove();
+      scroller.remove();
+    });
   });
 
   describe("_createEntity error handling and render isolation", () => {

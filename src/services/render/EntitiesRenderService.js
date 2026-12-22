@@ -750,12 +750,12 @@ export default class EntitiesRenderService {
       options.spiderfyOnMaxZoom = false;
       options.spiderfyOnEveryZoom = true;
       options.spiderfyDistanceMultiplier = 2.2;
-    } else if (this.clusterOptions.clickZoom != null) {
+    } else if (this.clusterOptions.clickZoom != null || this.focusCenter?.visibleArea) {
       options.zoomToBoundsOnClick = false;
       options.spiderfyOnMaxZoom = false;
     }
     const group = L.markerClusterGroup(options);
-    if (this.clusterOptions.clickAction !== "spiderfy" && this.clusterOptions.clickZoom != null) {
+    if (this.clusterOptions.clickAction !== "spiderfy" && (this.clusterOptions.clickZoom != null || this.focusCenter?.visibleArea)) {
       group.on("clusterclick clusterkeypress", (event) => {
         if (event.type === "clusterkeypress" && event.originalEvent?.keyCode !== 13) return;
         const cluster = event.layer;
@@ -766,8 +766,22 @@ export default class EntitiesRenderService {
         const maxZoom = this.map.getMaxZoom();
         if (sameLocation || zoom >= maxZoom) {
           cluster.spiderfy();
+        } else if (this.clusterOptions.clickZoom == null) {
+          const visibleOptions = this._visibleFitOptions();
+          if (!visibleOptions) {
+            cluster.zoomToBounds();
+          } else {
+            const padding = L.point(visibleOptions.paddingTopLeft).add(L.point(visibleOptions.paddingBottomRight));
+            const bounds = cluster.getBounds();
+            if (this.map.getBoundsZoom(bounds, false, padding) <= zoom) {
+              this._setClusterView(cluster.getLatLng(), zoom + 1, visibleOptions);
+            } else {
+              this.map.fitBounds(bounds, visibleOptions);
+            }
+          }
         } else {
-          this.map.setView(cluster.getLatLng(), Math.min(zoom + this.clusterOptions.clickZoom, maxZoom));
+          const visibleOptions = this.focusCenter?.visibleArea ? this._visibleFitOptions() : null;
+          this._setClusterView(cluster.getLatLng(), Math.min(zoom + this.clusterOptions.clickZoom, maxZoom), visibleOptions);
         }
         if (event.originalEvent?.keyCode === 13) {
           this.map.getContainer().focus();
@@ -775,6 +789,15 @@ export default class EntitiesRenderService {
       });
     }
     return group;
+  }
+
+  _setClusterView(latLng, zoom, visibleOptions) {
+    if (visibleOptions) {
+      const offset = L.point(visibleOptions.paddingBottomRight)
+        .subtract(L.point(visibleOptions.paddingTopLeft)).divideBy(2);
+      latLng = this.map.unproject(this.map.project(latLng, zoom).add(offset), zoom);
+    }
+    this.map.setView(latLng, zoom);
   }
 
   _resolveFocusCenter() {
