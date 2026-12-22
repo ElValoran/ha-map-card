@@ -69,7 +69,7 @@ export default class EntitiesRenderService {
   /** @type {object|null} */
   _lastFilterStates = null;
 
-  constructor(map, hass, focusFollowConfig, entityConfigs, linkedEntityService, dateRangeManager, historyService, isDarkMode, clusterMarkers = true, focusCenter = null, geoLocationSources = [], entityDefaults = {}, entityFilter = null, conditions = []) {
+  constructor(map, hass, focusFollowConfig, entityConfigs, linkedEntityService, dateRangeManager, historyService, isDarkMode, clusterMarkers = true, focusCenter = null, geoLocationSources = [], entityDefaults = {}, entityFilter = null, conditions = [], clusterOptions = {}) {
     this.map = map;
     this.hass = hass;
     this.focusFollowConfig = focusFollowConfig;
@@ -79,6 +79,7 @@ export default class EntitiesRenderService {
     this.historyService = historyService;
     this.isDarkMode = isDarkMode;
     this.clusterMarkers = clusterMarkers;
+    this.clusterOptions = clusterOptions;
     this.focusCenter = focusCenter;
     this.geoLocationSources = geoLocationSources ?? [];
     this.entityDefaults = entityDefaults ?? {};
@@ -90,10 +91,7 @@ export default class EntitiesRenderService {
     // Initialize marker cluster group if clustering is enabled
     Logger.debug("[EntitiesRenderService] Clustering enabled: " + this.clusterMarkers);
     if (this.clusterMarkers) {
-      this.markerClusterGroup = L.markerClusterGroup({
-        showCoverageOnHover: false,
-        removeOutsideVisibleBounds: false,
-      });
+      this.markerClusterGroup = this._createClusterGroup();
       this.map.addLayer(this.markerClusterGroup);
       Logger.debug("[EntitiesRenderService] Marker cluster group created and added to map");
     }
@@ -641,10 +639,7 @@ export default class EntitiesRenderService {
 
     if (this.clusterMarkers) {
       // Enable clustering
-      this.markerClusterGroup = L.markerClusterGroup({
-        showCoverageOnHover: false,
-        removeOutsideVisibleBounds: false,
-      });
+      this.markerClusterGroup = this._createClusterGroup();
       this.map.addLayer(this.markerClusterGroup);
 
       // Move all markers to cluster group
@@ -671,6 +666,40 @@ export default class EntitiesRenderService {
         }
       });
     }
+  }
+
+  _createClusterGroup() {
+    const options = {
+      showCoverageOnHover: false,
+      removeOutsideVisibleBounds: false,
+    };
+    if (this.clusterOptions.radius != null) {
+      options.maxClusterRadius = this.clusterOptions.radius;
+    }
+    if (this.clusterOptions.clickZoom != null) {
+      options.zoomToBoundsOnClick = false;
+      options.spiderfyOnMaxZoom = false;
+    }
+    const group = L.markerClusterGroup(options);
+    if (this.clusterOptions.clickZoom != null) {
+      group.on("clusterclick clusterkeypress", (event) => {
+        const cluster = event.layer;
+        const markers = cluster.getAllChildMarkers();
+        const first = markers[0].getLatLng();
+        const sameLocation = markers.every((marker) => marker.getLatLng().equals(first));
+        const zoom = this.map.getZoom();
+        const maxZoom = this.map.getMaxZoom();
+        if (sameLocation || zoom >= maxZoom) {
+          cluster.spiderfy();
+        } else {
+          this.map.setView(cluster.getLatLng(), Math.min(zoom + this.clusterOptions.clickZoom, maxZoom));
+        }
+        if (event.originalEvent?.keyCode === 13) {
+          this.map.getContainer().focus();
+        }
+      });
+    }
+    return group;
   }
 
   _resolveFocusCenter() {
@@ -731,7 +760,10 @@ export default class EntitiesRenderService {
         symmetricPoints.push([pLat, pLng], [2 * cLat - pLat, 2 * cLng - pLng]);
       });
       const bounds = (new LatLngBounds(symmetricPoints)).pad(0.1);
-      const zoom = this.map.getBoundsZoom(bounds);
+      const padding = this.focusCenter?.padding ?? 0;
+      const zoom = padding > 0
+        ? this.map.getBoundsZoom(bounds, false, [padding * 2, padding * 2])
+        : this.map.getBoundsZoom(bounds);
       this.runAutoFit(() => {
         this.map.setView(center, zoom);
       });
@@ -746,8 +778,13 @@ export default class EntitiesRenderService {
         return;
       }
     }
+    const padding = this.focusCenter?.padding ?? 0;
     this.runAutoFit(() => {
-      this.map.fitBounds(bounds);
+      if (padding > 0) {
+        this.map.fitBounds(bounds, { padding: [padding, padding] });
+      } else {
+        this.map.fitBounds(bounds);
+      }
     });
     Logger.debug("[EntitiesRenderService.updateInitialView]: Updating bounds to: " + points.join(","));
   }
@@ -766,9 +803,12 @@ export default class EntitiesRenderService {
     const maxZoom = this.focusCenter?.hasExplicitZoom
       ? this.focusCenter.zoom
       : (isSinglePoint && this.focusCenter?.zoom != null ? this.focusCenter.zoom : null);
+    const options = {};
+    if (maxZoom != null) options.maxZoom = maxZoom;
+    if (this.focusCenter?.padding > 0) options.padding = [this.focusCenter.padding, this.focusCenter.padding];
     this.runAutoFit(() => {
-      if (maxZoom != null) {
-        this.map.fitBounds(bounds, { maxZoom });
+      if (Object.keys(options).length > 0) {
+        this.map.fitBounds(bounds, options);
       } else {
         this.map.fitBounds(bounds);
       }

@@ -20054,8 +20054,14 @@ class MapConfig {
   mapOptions;
   /** @type {FocusFollowConfig} */
   focusFollow;
+  /** @type {number} */
+  focusPadding;
   /** @type {boolean} */
   clusterMarkers;
+  /** @type {number|null} */
+  clusterRadius;
+  /** @type {number|null} */
+  clusterClickZoom;
   /** @type {boolean} */
   spreadMarkers;
   /** @type {boolean} */
@@ -20074,6 +20080,10 @@ class MapConfig {
     this.title = inputConfig.title;
     this.focusEntity = inputConfig.focus_entity;
     this.focusFollow = new FocusFollowConfig(inputConfig.focus_follow, inputConfig.focus_follow_pause, inputConfig.focus_include_history, inputConfig.focus_radius);
+    this.focusPadding = inputConfig.focus_padding ?? 0;
+    if (!Number.isFinite(this.focusPadding) || this.focusPadding < 0) {
+      throw new Error("focus_padding must be a non-negative number");
+    }
     this.x = inputConfig.x;
     this.y = inputConfig.y;
     this.hasExplicitZoom = inputConfig.zoom != null;
@@ -20088,6 +20098,14 @@ class MapConfig {
 
     // Enable marker clustering (default: false)
     this.clusterMarkers = this._setConfigWithDefault(inputConfig.cluster_markers, false);
+    this.clusterRadius = inputConfig.cluster_radius ?? null;
+    this.clusterClickZoom = inputConfig.cluster_click_zoom ?? null;
+    if (this.clusterRadius !== null && (!Number.isFinite(this.clusterRadius) || this.clusterRadius <= 0)) {
+      throw new Error("cluster_radius must be a positive number");
+    }
+    if (this.clusterClickZoom !== null && (!Number.isInteger(this.clusterClickZoom) || this.clusterClickZoom <= 0)) {
+      throw new Error("cluster_click_zoom must be a positive integer");
+    }
     // Draw markers that share a spot apart, with leader lines (default: false).
     // Clustering takes precedence while it is on.
     this.spreadMarkers = Boolean(inputConfig.spread_markers);
@@ -24200,7 +24218,7 @@ class EntitiesRenderService {
   /** @type {object|null} */
   _lastFilterStates = null;
 
-  constructor(map, hass, focusFollowConfig, entityConfigs, linkedEntityService, dateRangeManager, historyService, isDarkMode, clusterMarkers = true, focusCenter = null, geoLocationSources = [], entityDefaults = {}, entityFilter = null, conditions = []) {
+  constructor(map, hass, focusFollowConfig, entityConfigs, linkedEntityService, dateRangeManager, historyService, isDarkMode, clusterMarkers = true, focusCenter = null, geoLocationSources = [], entityDefaults = {}, entityFilter = null, conditions = [], clusterOptions = {}) {
     this.map = map;
     this.hass = hass;
     this.focusFollowConfig = focusFollowConfig;
@@ -24210,6 +24228,7 @@ class EntitiesRenderService {
     this.historyService = historyService;
     this.isDarkMode = isDarkMode;
     this.clusterMarkers = clusterMarkers;
+    this.clusterOptions = clusterOptions;
     this.focusCenter = focusCenter;
     this.geoLocationSources = geoLocationSources ?? [];
     this.entityDefaults = entityDefaults ?? {};
@@ -24221,10 +24240,7 @@ class EntitiesRenderService {
     // Initialize marker cluster group if clustering is enabled
     Logger.debug("[EntitiesRenderService] Clustering enabled: " + this.clusterMarkers);
     if (this.clusterMarkers) {
-      this.markerClusterGroup = L$3.markerClusterGroup({
-        showCoverageOnHover: false,
-        removeOutsideVisibleBounds: false,
-      });
+      this.markerClusterGroup = this._createClusterGroup();
       this.map.addLayer(this.markerClusterGroup);
       Logger.debug("[EntitiesRenderService] Marker cluster group created and added to map");
     }
@@ -24772,10 +24788,7 @@ class EntitiesRenderService {
 
     if (this.clusterMarkers) {
       // Enable clustering
-      this.markerClusterGroup = L$3.markerClusterGroup({
-        showCoverageOnHover: false,
-        removeOutsideVisibleBounds: false,
-      });
+      this.markerClusterGroup = this._createClusterGroup();
       this.map.addLayer(this.markerClusterGroup);
 
       // Move all markers to cluster group
@@ -24802,6 +24815,40 @@ class EntitiesRenderService {
         }
       });
     }
+  }
+
+  _createClusterGroup() {
+    const options = {
+      showCoverageOnHover: false,
+      removeOutsideVisibleBounds: false,
+    };
+    if (this.clusterOptions.radius != null) {
+      options.maxClusterRadius = this.clusterOptions.radius;
+    }
+    if (this.clusterOptions.clickZoom != null) {
+      options.zoomToBoundsOnClick = false;
+      options.spiderfyOnMaxZoom = false;
+    }
+    const group = L$3.markerClusterGroup(options);
+    if (this.clusterOptions.clickZoom != null) {
+      group.on("clusterclick clusterkeypress", (event) => {
+        const cluster = event.layer;
+        const markers = cluster.getAllChildMarkers();
+        const first = markers[0].getLatLng();
+        const sameLocation = markers.every((marker) => marker.getLatLng().equals(first));
+        const zoom = this.map.getZoom();
+        const maxZoom = this.map.getMaxZoom();
+        if (sameLocation || zoom >= maxZoom) {
+          cluster.spiderfy();
+        } else {
+          this.map.setView(cluster.getLatLng(), Math.min(zoom + this.clusterOptions.clickZoom, maxZoom));
+        }
+        if (event.originalEvent?.keyCode === 13) {
+          this.map.getContainer().focus();
+        }
+      });
+    }
+    return group;
   }
 
   _resolveFocusCenter() {
@@ -24862,7 +24909,10 @@ class EntitiesRenderService {
         symmetricPoints.push([pLat, pLng], [2 * cLat - pLat, 2 * cLng - pLng]);
       });
       const bounds = (new leafletSrcExports.LatLngBounds(symmetricPoints)).pad(0.1);
-      const zoom = this.map.getBoundsZoom(bounds);
+      const padding = this.focusCenter?.padding ?? 0;
+      const zoom = padding > 0
+        ? this.map.getBoundsZoom(bounds, false, [padding * 2, padding * 2])
+        : this.map.getBoundsZoom(bounds);
       this.runAutoFit(() => {
         this.map.setView(center, zoom);
       });
@@ -24877,8 +24927,13 @@ class EntitiesRenderService {
         return;
       }
     }
+    const padding = this.focusCenter?.padding ?? 0;
     this.runAutoFit(() => {
-      this.map.fitBounds(bounds);
+      if (padding > 0) {
+        this.map.fitBounds(bounds, { padding: [padding, padding] });
+      } else {
+        this.map.fitBounds(bounds);
+      }
     });
     Logger.debug("[EntitiesRenderService.updateInitialView]: Updating bounds to: " + points.join(","));
   }
@@ -24897,9 +24952,12 @@ class EntitiesRenderService {
     const maxZoom = this.focusCenter?.hasExplicitZoom
       ? this.focusCenter.zoom
       : (isSinglePoint && this.focusCenter?.zoom != null ? this.focusCenter.zoom : null);
+    const options = {};
+    if (maxZoom != null) options.maxZoom = maxZoom;
+    if (this.focusCenter?.padding > 0) options.padding = [this.focusCenter.padding, this.focusCenter.padding];
     this.runAutoFit(() => {
-      if (maxZoom != null) {
-        this.map.fitBounds(bounds, { maxZoom });
+      if (Object.keys(options).length > 0) {
+        this.map.fitBounds(bounds, options);
       } else {
         this.map.fitBounds(bounds);
       }
@@ -25726,7 +25784,7 @@ class MapCard extends i$2 {
       this.dateRangeManager = new HaDateRangeService(this.hass);
     }
     this.tileLayersService = new TileLayersService(this.map, this._config.tileLayers, this._config.wms, this.urlResolver, this.linkedEntityService, this.dateRangeManager, this._config.layerControl, this._config.vectorLayers, this._isDarkMode(), this.hass, this._isRTL());
-    this.entitiesRenderService = new EntitiesRenderService(this.map, this.hass, this._config.focusFollow, this._config.entities, this.linkedEntityService, this.dateRangeManager, this.historyService, this._isDarkMode(), this._config.clusterMarkers, { entity: this._config.focusEntity, x: this._config.x, y: this._config.y, zoom: this._config.zoom, hasExplicitZoom: this._config.hasExplicitZoom }, this._config.geoLocationSources, this._config.entityDefaults, this._config.entityFilter, this._config.conditions);
+    this.entitiesRenderService = new EntitiesRenderService(this.map, this.hass, this._config.focusFollow, this._config.entities, this.linkedEntityService, this.dateRangeManager, this.historyService, this._isDarkMode(), this._config.clusterMarkers, { entity: this._config.focusEntity, x: this._config.x, y: this._config.y, zoom: this._config.zoom, hasExplicitZoom: this._config.hasExplicitZoom, padding: this._config.focusPadding }, this._config.geoLocationSources, this._config.entityDefaults, this._config.entityFilter, this._config.conditions, { radius: this._config.clusterRadius, clickZoom: this._config.clusterClickZoom });
     if (this._config.spreadMarkers) {
       this.spreadMarkersService = new SpreadMarkersRenderService(
         this.map,

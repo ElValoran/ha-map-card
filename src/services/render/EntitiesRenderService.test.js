@@ -204,6 +204,37 @@ describe("EntitiesRenderService", () => {
   });
 
   describe("setInitialView", () => {
+    it("fits person, home, and fallback-positioned transit entities on initial and follow views", () => {
+      const map = { fitBounds: jest.fn(), once: jest.fn() };
+      const hass = {
+        states: {
+          "person.jano": { attributes: { latitude: 50.13, longitude: 8.64 } },
+          "zone.home": { attributes: { latitude: 50.112788, longitude: 8.635487 } },
+          "sensor.tram": { attributes: {} },
+          "sensor.train": { attributes: {} },
+        },
+      };
+      const configs = [
+        { entity: "person.jano" },
+        { entity: "zone.home" },
+        { entity: "sensor.tram", fallback_x: 50.117268, fallback_y: 8.630962 },
+        { entity: "sensor.train", fallback_x: 50.119136, fallback_y: 8.639201 },
+      ].map((config) => new EntityConfig(config, {}));
+      const service = new EntitiesRenderService(map, hass, new FocusFollowConfig("refocus"), configs, {}, {}, {}, false, false, { padding: 32 });
+      service.entities = configs.map((config) => new Entity(config, hass, map, {}, {}, {}, false));
+
+      service.setInitialView();
+      service.updateInitialView();
+
+      expect(map.fitBounds).toHaveBeenCalledTimes(2);
+      for (const [bounds, options] of map.fitBounds.mock.calls) {
+        expect(options).toEqual({ padding: [32, 32] });
+        for (const entity of service.entities) {
+          expect(bounds.contains(entity.latLng)).toBe(true);
+        }
+      }
+    });
+
     it("With 2 Latlngs", () => {
       const map = {
         setView: jest.fn(),
@@ -714,6 +745,48 @@ describe("EntitiesRenderService", () => {
       expect(service.markerClusterGroup).toBeNull();
       expect(markerA.addTo).toHaveBeenCalledWith(map);
       expect(markerB.addTo).toHaveBeenCalledWith(map);
+    });
+
+    it("applies cluster options on setup and toggle and limits click zoom", () => {
+      let click;
+      const group = {
+        on: jest.fn((events, handler) => { click = handler; }),
+        clearLayers: jest.fn(),
+      };
+      const clusterSpy = jest.spyOn(L, "markerClusterGroup").mockReturnValue(group);
+      const map = { addLayer: jest.fn(), removeLayer: jest.fn(), getZoom: jest.fn(() => 10), getMaxZoom: jest.fn(() => 20), setView: jest.fn() };
+      const service = new EntitiesRenderService(
+        map, { states: {} }, new FocusFollowConfig("none"), [], {}, {}, {}, false, true,
+        null, [], {}, null, [], { radius: 30, clickZoom: 1 }
+      );
+      service.setup();
+      const cluster = {
+        getAllChildMarkers: () => [{ getLatLng: () => latLng(1, 2) }, { getLatLng: () => latLng(1, 3) }],
+        getLatLng: () => latLng(1, 2.5),
+        spiderfy: jest.fn(),
+      };
+      click({ layer: cluster });
+      expect(map.setView).toHaveBeenCalledWith(latLng(1, 2.5), 11);
+      expect(cluster.spiderfy).not.toHaveBeenCalled();
+
+      map.getZoom.mockReturnValue(20);
+      click({ layer: cluster });
+      expect(cluster.spiderfy).toHaveBeenCalledTimes(1);
+      map.getZoom.mockReturnValue(10);
+      cluster.getAllChildMarkers = () => [{ getLatLng: () => latLng(1, 2) }, { getLatLng: () => latLng(1, 2) }];
+      click({ layer: cluster });
+      expect(cluster.spiderfy).toHaveBeenCalledTimes(2);
+
+      service.toggleClustering();
+      service.toggleClustering();
+      expect(clusterSpy).toHaveBeenCalledTimes(2);
+      expect(clusterSpy).toHaveBeenLastCalledWith({
+        showCoverageOnHover: false,
+        removeOutsideVisibleBounds: false,
+        maxClusterRadius: 30,
+        zoomToBoundsOnClick: false,
+        spiderfyOnMaxZoom: false,
+      });
     });
   });
 

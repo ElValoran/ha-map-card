@@ -73,8 +73,14 @@ export default class MapConfig {
   mapOptions;
   /** @type {FocusFollowConfig} */
   focusFollow;
+  /** @type {number} */
+  focusPadding;
   /** @type {boolean} */
   clusterMarkers;
+  /** @type {number|null} */
+  clusterRadius;
+  /** @type {number|null} */
+  clusterClickZoom;
   /** @type {boolean} */
   spreadMarkers;
   /** @type {boolean} */
@@ -93,6 +99,10 @@ export default class MapConfig {
     this.title = inputConfig.title;
     this.focusEntity = inputConfig.focus_entity;
     this.focusFollow = new FocusFollowConfig(inputConfig.focus_follow, inputConfig.focus_follow_pause, inputConfig.focus_include_history, inputConfig.focus_radius);
+    this.focusPadding = inputConfig.focus_padding ?? 0;
+    if (!Number.isFinite(this.focusPadding) || this.focusPadding < 0) {
+      throw new Error("focus_padding must be a non-negative number");
+    }
     this.x = inputConfig.x;
     this.y = inputConfig.y;
     this.hasExplicitZoom = inputConfig.zoom != null;
@@ -107,6 +117,14 @@ export default class MapConfig {
 
     // Enable marker clustering (default: false)
     this.clusterMarkers = this._setConfigWithDefault(inputConfig.cluster_markers, false);
+    this.clusterRadius = inputConfig.cluster_radius ?? null;
+    this.clusterClickZoom = inputConfig.cluster_click_zoom ?? null;
+    if (this.clusterRadius !== null && (!Number.isFinite(this.clusterRadius) || this.clusterRadius <= 0)) {
+      throw new Error("cluster_radius must be a positive number");
+    }
+    if (this.clusterClickZoom !== null && (!Number.isInteger(this.clusterClickZoom) || this.clusterClickZoom <= 0)) {
+      throw new Error("cluster_click_zoom must be a positive integer");
+    }
     // Draw markers that share a spot apart, with leader lines (default: false).
     // Clustering takes precedence while it is on.
     this.spreadMarkers = Boolean(inputConfig.spread_markers);

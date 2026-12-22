@@ -189,6 +189,19 @@ describe("MapConfig clustering, layers, theme, and history options", () => {
     expect(new MapConfig({ x: 0.1, y: 0.1, cluster_markers: "auto" }).clusterMarkers).toBe("auto");
   });
 
+  it("accepts valid cluster options and rejects invalid values", () => {
+    const config = new MapConfig({ x: 0.1, y: 0.1, cluster_radius: 30, cluster_click_zoom: 1 });
+    expect(config.clusterRadius).toBe(30);
+    expect(config.clusterClickZoom).toBe(1);
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_radius: 0 })).toThrow("cluster_radius");
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_click_zoom: 1.5 })).toThrow("cluster_click_zoom");
+  });
+
+  it("accepts non-negative focus padding", () => {
+    expect(new MapConfig({ x: 0.1, y: 0.1, focus_padding: 32 }).focusPadding).toBe(32);
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, focus_padding: -1 })).toThrow("focus_padding");
+  });
+
   it("normalizes theme_mode and falls back to auto on invalid values", () => {
     expect(new MapConfig({ x: 0.1, y: 0.1, theme_mode: "dark" }).themeMode).toBe("dark");
     expect(new MapConfig({ x: 0.1, y: 0.1, theme_mode: "light" }).themeMode).toBe("light");
