@@ -847,6 +847,8 @@ describe("EntitiesRenderService", () => {
         getLatLng: () => latLng(1, 2.5),
         spiderfy: jest.fn(),
       };
+      click({ type: "clusterkeypress", originalEvent: { keyCode: 32 }, layer: cluster });
+      expect(map.setView).not.toHaveBeenCalled();
       click({ layer: cluster });
       expect(map.setView).toHaveBeenCalledWith(latLng(1, 2.5), 11);
       expect(cluster.spiderfy).not.toHaveBeenCalled();
@@ -869,6 +871,49 @@ describe("EntitiesRenderService", () => {
         zoomToBoundsOnClick: false,
         spiderfyOnMaxZoom: false,
       });
+    });
+
+    it("spreads a clicked cluster without zooming and collapses it on a map click", () => {
+      jest.useFakeTimers();
+      const container = document.createElement("div");
+      Object.defineProperties(container, {
+        clientWidth: { value: 500 },
+        clientHeight: { value: 500 },
+      });
+      document.body.appendChild(container);
+      const map = L.map(container, { maxZoom: 20, zoomAnimation: false }).setView([50.11, 8.63], 12);
+      const service = new EntitiesRenderService(
+        map, { states: {} }, new FocusFollowConfig("none"), [], {}, {}, {}, false, true,
+        null, [], {}, null, [], { radius: 30, clickAction: "spiderfy" }
+      );
+      service.setup();
+      const group = service.markerClusterGroup;
+      const markers = Array.from({ length: 4 }, (_, i) => L.marker([50.11 + i * 0.00001, 8.63]));
+      group.addLayers(markers);
+      const originalPositions = markers.map((marker) => marker.getLatLng());
+      const cluster = group.getVisibleParent(markers[0]);
+      expect(cluster.getChildCount()).toBe(4);
+      const zoom = map.getZoom();
+
+      cluster._icon.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(map.getZoom()).toBe(zoom);
+      expect(group._spiderfied).toBe(cluster);
+      const points = markers.map((marker) => map.latLngToContainerPoint(marker.getLatLng()));
+      for (let i = 0; i < points.length; i++) {
+        for (let j = i + 1; j < points.length; j++) {
+          expect(Math.abs(points[i].x - points[j].x) >= 48 || Math.abs(points[i].y - points[j].y) >= 48).toBe(true);
+        }
+      }
+
+      jest.advanceTimersByTime(200);
+      map.fire("click");
+      expect(group._spiderfied).toBeNull();
+      markers.forEach((marker, index) => expect(marker.getLatLng()).toEqual(originalPositions[index]));
+      jest.advanceTimersByTime(200);
+      service.cleanup();
+      map.remove();
+      container.remove();
+      jest.useRealTimers();
     });
   });
 

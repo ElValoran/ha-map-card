@@ -193,8 +193,12 @@ describe("MapConfig clustering, layers, theme, and history options", () => {
     const config = new MapConfig({ x: 0.1, y: 0.1, cluster_radius: 30, cluster_click_zoom: 1 });
     expect(config.clusterRadius).toBe(30);
     expect(config.clusterClickZoom).toBe(1);
+    expect(config.clusterClickAction).toBe("zoom");
+    expect(new MapConfig({ x: 0.1, y: 0.1, cluster_click_action: "spiderfy" }).clusterClickAction).toBe("spiderfy");
     expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_radius: 0 })).toThrow("cluster_radius");
     expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_click_zoom: 1.5 })).toThrow("cluster_click_zoom");
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_click_action: "invalid" })).toThrow("cluster_click_action");
+    expect(() => new MapConfig({ x: 0.1, y: 0.1, cluster_click_action: "spiderfy", cluster_click_zoom: 1 })).toThrow("cluster_click_zoom");
   });
 
   it("accepts non-negative focus padding", () => {

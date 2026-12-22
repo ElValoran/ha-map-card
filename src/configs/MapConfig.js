@@ -83,6 +83,8 @@ export default class MapConfig {
   clusterRadius;
   /** @type {number|null} */
   clusterClickZoom;
+  /** @type {string} */
+  clusterClickAction;
   /** @type {boolean} */
   spreadMarkers;
   /** @type {boolean} */
@@ -125,11 +127,18 @@ export default class MapConfig {
     this.clusterMarkers = this._setConfigWithDefault(inputConfig.cluster_markers, false);
     this.clusterRadius = inputConfig.cluster_radius ?? null;
     this.clusterClickZoom = inputConfig.cluster_click_zoom ?? null;
+    this.clusterClickAction = inputConfig.cluster_click_action ?? "zoom";
     if (this.clusterRadius !== null && (!Number.isFinite(this.clusterRadius) || this.clusterRadius <= 0)) {
       throw new Error("cluster_radius must be a positive number");
     }
     if (this.clusterClickZoom !== null && (!Number.isInteger(this.clusterClickZoom) || this.clusterClickZoom <= 0)) {
       throw new Error("cluster_click_zoom must be a positive integer");
+    }
+    if (!["zoom", "spiderfy"].includes(this.clusterClickAction)) {
+      throw new Error("cluster_click_action must be zoom or spiderfy");
+    }
+    if (this.clusterClickAction === "spiderfy" && this.clusterClickZoom !== null) {
+      throw new Error("cluster_click_zoom cannot be used with cluster_click_action: spiderfy");
     }
     // Draw markers that share a spot apart, with leader lines (default: false).
     // Clustering takes precedence while it is on.

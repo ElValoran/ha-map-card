@@ -745,13 +745,19 @@ export default class EntitiesRenderService {
     if (this.clusterOptions.radius != null) {
       options.maxClusterRadius = this.clusterOptions.radius;
     }
-    if (this.clusterOptions.clickZoom != null) {
+    if (this.clusterOptions.clickAction === "spiderfy") {
+      options.zoomToBoundsOnClick = false;
+      options.spiderfyOnMaxZoom = false;
+      options.spiderfyOnEveryZoom = true;
+      options.spiderfyDistanceMultiplier = 2.2;
+    } else if (this.clusterOptions.clickZoom != null) {
       options.zoomToBoundsOnClick = false;
       options.spiderfyOnMaxZoom = false;
     }
     const group = L.markerClusterGroup(options);
-    if (this.clusterOptions.clickZoom != null) {
+    if (this.clusterOptions.clickAction !== "spiderfy" && this.clusterOptions.clickZoom != null) {
       group.on("clusterclick clusterkeypress", (event) => {
+        if (event.type === "clusterkeypress" && event.originalEvent?.keyCode !== 13) return;
         const cluster = event.layer;
         const markers = cluster.getAllChildMarkers();
         const first = markers[0].getLatLng();

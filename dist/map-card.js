@@ -20064,6 +20064,8 @@ class MapConfig {
   clusterRadius;
   /** @type {number|null} */
   clusterClickZoom;
+  /** @type {string} */
+  clusterClickAction;
   /** @type {boolean} */
   spreadMarkers;
   /** @type {boolean} */
@@ -20106,11 +20108,18 @@ class MapConfig {
     this.clusterMarkers = this._setConfigWithDefault(inputConfig.cluster_markers, false);
     this.clusterRadius = inputConfig.cluster_radius ?? null;
     this.clusterClickZoom = inputConfig.cluster_click_zoom ?? null;
+    this.clusterClickAction = inputConfig.cluster_click_action ?? "zoom";
     if (this.clusterRadius !== null && (!Number.isFinite(this.clusterRadius) || this.clusterRadius <= 0)) {
       throw new Error("cluster_radius must be a positive number");
     }
     if (this.clusterClickZoom !== null && (!Number.isInteger(this.clusterClickZoom) || this.clusterClickZoom <= 0)) {
       throw new Error("cluster_click_zoom must be a positive integer");
+    }
+    if (!["zoom", "spiderfy"].includes(this.clusterClickAction)) {
+      throw new Error("cluster_click_action must be zoom or spiderfy");
+    }
+    if (this.clusterClickAction === "spiderfy" && this.clusterClickZoom !== null) {
+      throw new Error("cluster_click_zoom cannot be used with cluster_click_action: spiderfy");
     }
     // Draw markers that share a spot apart, with leader lines (default: false).
     // Clustering takes precedence while it is on.
@@ -24900,13 +24909,19 @@ class EntitiesRenderService {
     if (this.clusterOptions.radius != null) {
       options.maxClusterRadius = this.clusterOptions.radius;
     }
-    if (this.clusterOptions.clickZoom != null) {
+    if (this.clusterOptions.clickAction === "spiderfy") {
+      options.zoomToBoundsOnClick = false;
+      options.spiderfyOnMaxZoom = false;
+      options.spiderfyOnEveryZoom = true;
+      options.spiderfyDistanceMultiplier = 2.2;
+    } else if (this.clusterOptions.clickZoom != null) {
       options.zoomToBoundsOnClick = false;
       options.spiderfyOnMaxZoom = false;
     }
     const group = L$3.markerClusterGroup(options);
-    if (this.clusterOptions.clickZoom != null) {
+    if (this.clusterOptions.clickAction !== "spiderfy" && this.clusterOptions.clickZoom != null) {
       group.on("clusterclick clusterkeypress", (event) => {
+        if (event.type === "clusterkeypress" && event.originalEvent?.keyCode !== 13) return;
         const cluster = event.layer;
         const markers = cluster.getAllChildMarkers();
         const first = markers[0].getLatLng();
@@ -25863,7 +25878,7 @@ class MapCard extends i$2 {
       this.dateRangeManager = new HaDateRangeService(this.hass);
     }
     this.tileLayersService = new TileLayersService(this.map, this._config.tileLayers, this._config.wms, this.urlResolver, this.linkedEntityService, this.dateRangeManager, this._config.layerControl, this._config.vectorLayers, this._isDarkMode(), this.hass, this._isRTL());
-    this.entitiesRenderService = new EntitiesRenderService(this.map, this.hass, this._config.focusFollow, this._config.entities, this.linkedEntityService, this.dateRangeManager, this.historyService, this._isDarkMode(), this._config.clusterMarkers, { entity: this._config.focusEntity, x: this._config.x, y: this._config.y, zoom: this._config.zoom, hasExplicitZoom: this._config.hasExplicitZoom, padding: this._config.focusPadding, visibleArea: this._config.focusVisibleArea }, this._config.geoLocationSources, this._config.entityDefaults, this._config.entityFilter, this._config.conditions, { radius: this._config.clusterRadius, clickZoom: this._config.clusterClickZoom });
+    this.entitiesRenderService = new EntitiesRenderService(this.map, this.hass, this._config.focusFollow, this._config.entities, this.linkedEntityService, this.dateRangeManager, this.historyService, this._isDarkMode(), this._config.clusterMarkers, { entity: this._config.focusEntity, x: this._config.x, y: this._config.y, zoom: this._config.zoom, hasExplicitZoom: this._config.hasExplicitZoom, padding: this._config.focusPadding, visibleArea: this._config.focusVisibleArea }, this._config.geoLocationSources, this._config.entityDefaults, this._config.entityFilter, this._config.conditions, { radius: this._config.clusterRadius, clickZoom: this._config.clusterClickZoom, clickAction: this._config.clusterClickAction });
     if (this._config.spreadMarkers) {
       this.spreadMarkersService = new SpreadMarkersRenderService(
         this.map,
